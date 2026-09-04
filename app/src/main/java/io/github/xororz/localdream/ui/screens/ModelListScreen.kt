@@ -58,12 +58,8 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.ui.text.style.TextDecoration
 import io.github.xororz.localdream.R
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.ui.draw.clip
 import androidx.core.content.edit
 import java.io.File
@@ -153,7 +149,6 @@ fun ModelListScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showFileManagerDialog by remember { mutableStateOf(false) }
     var showEmbeddingManagerDialog by remember { mutableStateOf(false) }
-    var showCustomModelDialog by remember { mutableStateOf(false) }
     var showCustomNpuModelDialog by remember { mutableStateOf(false) }
     var isConverting by remember { mutableStateOf(false) }
     var conversionProgress by remember { mutableStateOf("") }
@@ -232,32 +227,13 @@ fun ModelListScreen(
         }
     }
 
-    val cpuModels = remember(modelRepository.models) {
-        modelRepository.models.filter { it.runOnCpu }
-    }
     val npuModels = remember(modelRepository.models) {
         modelRepository.models.filter { !it.runOnCpu }
     }
 
-    val lastViewedPage = remember {
-        val preferences = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-        preferences.getInt("last_viewed_page", 0)
-    }
 
-    val pagerState = rememberPagerState(
-        initialPage = lastViewedPage,
-        pageCount = { 2 }
-    )
 
-    LaunchedEffect(pagerState.currentPage) {
-        val preferences = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-        preferences.edit() { putInt("last_viewed_page", pagerState.currentPage) }
-    }
 
-    val tabTitles = listOf(
-        stringResource(R.string.cpu_models),
-        stringResource(R.string.npu_models)
-    )
 
     BackHandler(enabled = isSelectionMode || showSettingsDialog) {
         when {
@@ -480,48 +456,6 @@ fun ModelListScreen(
         )
     }
 
-    if (showCustomModelDialog) {
-        CustomModelDialog(
-            context,
-            onDismiss = { showCustomModelDialog = false },
-            onModelAdded = { modelName, fileUri, clipSkip, loraFiles ->
-                showCustomModelDialog = false
-                scope.launch {
-                    convertCustomModel(
-                        context = context,
-                        modelName = modelName,
-                        fileUri = fileUri,
-                        clipSkip = clipSkip,
-                        loraFiles = loraFiles,
-                        onProgress = { progress ->
-                            conversionProgress = progress
-                        },
-                        onStart = {
-                            isConverting = true
-                        },
-                        onSuccess = {
-                            isConverting = false
-                            modelRepository.refreshAllModels()
-                            scope.launch {
-                                snackbarHostState.showSnackbar(context.getString(R.string.model_conversion_success))
-                            }
-                        },
-                        onError = { error ->
-                            isConverting = false
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    context.getString(
-                                        R.string.model_conversion_failed,
-                                        error
-                                    )
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-        )
-    }
 
     if (showCustomNpuModelDialog) {
         CustomNpuModelDialog(
@@ -717,172 +651,113 @@ fun ModelListScreen(
                 .padding(paddingValues)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
         ) {
-            TabRow(
-                selectedTabIndex = pagerState.currentPage,
-                indicator = { tabPositions ->
-                    SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[pagerState.currentPage]),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                },
-                modifier = Modifier.fillMaxWidth()
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f),
+                contentPadding = PaddingValues(
+                    top = 8.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = 16.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                tabTitles.forEachIndexed { index, title ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = {
-                            scope.launch {
-                                pagerState.animateScrollToPage(index)
-                            }
-                        },
-                        text = {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (pagerState.currentPage == index) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    )
-                }
-            }
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.weight(1f)
-            ) { page ->
-                val models = if (page == 0) cpuModels else npuModels
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = 8.dp,
-                        start = 16.dp,
-                        end = 16.dp,
-                        bottom = 16.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    if (page == 0) {
-                        item {
-                            AddCustomModelButton(
-                                onClick = { showCustomModelDialog = true },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    if (page == 1 && Model.isQualcommDevice()) {
-                        item {
-                            AddCustomNpuModelButton(
-                                onClick = { showCustomNpuModelDialog = true },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    items(
-                        items = models,
-                        key = { model -> "${model.id}_${version}" }
-                    ) { model ->
-                        ModelCard(
-                            model = model,
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(durationMillis = 300),
-                                fadeOutSpec = tween(durationMillis = 300),
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessLow
-                                )
-                            ),
-                            isSelected = selectedModels.contains(model),
-                            isSelectionMode = isSelectionMode,
-                            onClick = {
-                                if (!Model.isDeviceSupported() && !model.runOnCpu) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.unsupport_npu))
-                                    }
-                                    return@ModelCard
-                                }
-                                if (isSelectionMode) {
-                                    if (model.isDownloaded) {
-                                        selectedModels = if (selectedModels.contains(model)) {
-                                            selectedModels - model
-                                        } else {
-                                            selectedModels + model
-                                        }
-
-                                        if (selectedModels.isEmpty()) {
-                                            isSelectionMode = false
-                                        }
-                                    }
-                                } else {
-                                    if (!model.isDownloaded) {
-                                        showDownloadConfirm = model
-                                    } else {
-                                        navController.navigate(Screen.ModelRun.createRoute(model.id))
-                                    }
-                                }
-                            },
-                            onLongClick = {
-                                if (model.isDownloaded && !isSelectionMode) {
-                                    isSelectionMode = true
-                                    selectedModels = setOf(model)
-                                }
-                            },
-                            onUpdateClick = {
-                                showUpgradeConfirm = model
-                            }
+                if (Model.isQualcommDevice()) {
+                    item {
+                        AddCustomNpuModelButton(
+                            onClick = { showCustomNpuModelDialog = true },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
+                }
 
-                    if (models.isEmpty()) {
-                        item {
-                            var visible by remember { mutableStateOf(false) }
-                            LaunchedEffect(Unit) { visible = true }
-                            AnimatedVisibility(
-                                visible = visible,
-                                enter = fadeIn(animationSpec = tween(500)) + expandVertically()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 32.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.SearchOff,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(48.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                                    )
-                                    Text(
-                                        text = if (page == 0)
-                                            stringResource(R.string.no_cpu_models)
-                                        else
-                                            stringResource(R.string.no_npu_models),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        textAlign = TextAlign.Center,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
+                items(
+                    items = npuModels,
+                    key = { model -> "${model.id}_${version}" }
+                ) { model ->
+                    ModelCard(
+                        model = model,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(durationMillis = 300),
+                            fadeOutSpec = tween(durationMillis = 300),
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessLow
+                            )
+                        ),
+                        isSelected = selectedModels.contains(model),
+                        isSelectionMode = isSelectionMode,
+                        onClick = {
+                            if (!Model.isDeviceSupported() && !model.runOnCpu) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(context.getString(R.string.unsupport_npu))
                                 }
+                                return@ModelCard
+                            }
+                            if (isSelectionMode) {
+                                if (model.isDownloaded) {
+                                    selectedModels = if (selectedModels.contains(model)) {
+                                        selectedModels - model
+                                    } else {
+                                        selectedModels + model
+                                    }
+
+                                    if (selectedModels.isEmpty()) {
+                                        isSelectionMode = false
+                                    }
+                                }
+                            } else {
+                                if (!model.isDownloaded) {
+                                    showDownloadConfirm = model
+                                } else {
+                                    navController.navigate(Screen.ModelRun.createRoute(model.id))
+                                }
+                            }
+                        },
+                        onLongClick = {
+                            if (model.isDownloaded && !isSelectionMode) {
+                                isSelectionMode = true
+                                selectedModels = setOf(model)
+                            }
+                        },
+                        onUpdateClick = {
+                            showUpgradeConfirm = model
+                        }
+                    )
+                }
+
+                if (npuModels.isEmpty()) {
+                    item {
+                        var visible by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { visible = true }
+                        AnimatedVisibility(
+                            visible = visible,
+                            enter = fadeIn(animationSpec = tween(500)) + expandVertically()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SearchOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(48.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                )
+                                Text(
+                                    text = stringResource(R.string.no_npu_models),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                )
                             }
                         }
                     }
                 }
-            }
-
-            Row(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                TabPageIndicator(
-                    pageCount = 2,
-                    currentPage = pagerState.currentPage,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
             }
         }
     }
@@ -1767,45 +1642,6 @@ private fun formatBytes(bytes: Long): String {
     }
 }
 
-@Composable
-fun TabPageIndicator(
-    pageCount: Int,
-    currentPage: Int,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-    ) {
-        repeat(pageCount) { index ->
-            val isSelected = currentPage == index
-            val sizeFloat by animateFloatAsState(
-                targetValue = if (isSelected) 10f else 8f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "IndicatorSize"
-            )
-            val color by animateColorAsState(
-                targetValue = if (isSelected)
-                    MaterialTheme.colorScheme.primary
-                else
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
-                animationSpec = tween(durationMillis = 300),
-                label = "IndicatorColor"
-            )
-            Box(
-                modifier = Modifier
-                    .size(sizeFloat.dp)
-                    .background(
-                        color = color,
-                        shape = CircleShape
-                    )
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2338,46 +2174,6 @@ private fun FileManagerDialog(
     )
 }
 
-@Composable
-fun AddCustomModelButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { onClick() }
-                )
-            },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-        ),
-        shape = MaterialTheme.shapes.extraLarge
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.add_custom_model),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
 
 @Composable
 fun AddCustomNpuModelButton(
@@ -2511,262 +2307,6 @@ fun CustomNpuModelDialog(
                     }
                 },
                 enabled = modelName.isNotBlank() && selectedZipUri != null && !isIdReserved
-            ) {
-                Text(stringResource(R.string.add_model))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-fun CustomModelDialog(
-    context: Context,
-    onDismiss: () -> Unit,
-    onModelAdded: (String, Uri, Int, List<LoRAFile>) -> Unit
-) {
-    var modelName by remember { mutableStateOf("") }
-    var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
-    var clipSkip by remember { mutableStateOf(1) }
-    var selectedLoraFiles by remember { mutableStateOf<List<LoRAFile>>(emptyList()) }
-    val isIdReserved = modelName.isNotBlank() &&
-            ModelRepository.isReservedModelId(modelName.replace(" ", ""))
-
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        uri?.let {
-            selectedFileUri = it
-            if (modelName.isBlank()) {
-                getFileNameFromUri(context, it)?.let { fileName ->
-                    modelName = fileName.substringBeforeLast(".")
-                }
-            }
-        }
-    }
-
-    val loraPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        uri?.let {
-            selectedLoraFiles = selectedLoraFiles + LoRAFile(it)
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.add_custom_model),
-                style = MaterialTheme.typography.headlineSmall
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.custom_model_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedTextField(
-                    value = modelName,
-                    onValueChange = { modelName = it },
-                    label = { Text(stringResource(R.string.custom_model_name)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.custom_model_name_hint)) },
-                    isError = isIdReserved,
-                    supportingText = if (isIdReserved) {
-                        { Text(stringResource(R.string.custom_model_id_reserved)) }
-                    } else null
-                )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = clipSkip == 1,
-                            onClick = { clipSkip = 1 },
-                            label = { Text("Clip Skip 1") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = clipSkip == 2,
-                            onClick = { clipSkip = 2 },
-                            label = { Text("Clip Skip 2") },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.clip_skip_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        filePickerLauncher.launch("application/octet-stream")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = selectedFileUri?.let { stringResource(R.string.file_selected) }
-                            ?: stringResource(R.string.select_model_file)
-                    )
-                }
-
-                selectedFileUri?.let { uri ->
-                    Text(
-                        text = "Selected: ${getCleanFileName(uri)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(R.string.lora_files_optional),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-
-                    OutlinedButton(
-                        onClick = {
-                            loraPickerLauncher.launch("application/octet-stream")
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.add_lora_file))
-                    }
-
-                    if (selectedLoraFiles.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.selected_lora_files),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        selectedLoraFiles.forEachIndexed { index, loraFile ->
-                            key(loraFile.uri.toString()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "${index + 1}. ${getCleanFileName(loraFile.uri)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                            modifier = Modifier.weight(1f)
-                                        )
-
-                                        IconButton(
-                                            onClick = {
-                                                selectedLoraFiles =
-                                                    selectedLoraFiles.filterIndexed { i, _ -> i != index }
-                                            },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "delete",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.lora_weight),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        Slider(
-                                            value = loraFile.weight,
-                                            onValueChange = { newWeight ->
-                                                selectedLoraFiles =
-                                                    selectedLoraFiles.mapIndexed { i, file ->
-                                                        if (i == index) file.copy(weight = newWeight) else file
-                                                    }
-                                            },
-                                            valueRange = 0f..2f,
-                                            steps = 39,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(24.dp),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = MaterialTheme.colorScheme.primary,
-                                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(
-                                                    alpha = 0.3f
-                                                )
-                                            )
-                                        )
-
-                                        Text(
-                                            text = "%.2f".format(loraFile.weight),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                            modifier = Modifier.width(35.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (modelName.isNotBlank() && selectedFileUri != null && !isIdReserved) {
-                        onModelAdded(modelName, selectedFileUri!!, clipSkip, selectedLoraFiles)
-                    }
-                },
-                enabled = modelName.isNotBlank() && selectedFileUri != null && !isIdReserved
             ) {
                 Text(stringResource(R.string.add_model))
             }
@@ -3140,226 +2680,6 @@ suspend fun importEmbedding(
     }
 }
 
-suspend fun convertCustomModel(
-    context: Context,
-    modelName: String,
-    fileUri: Uri,
-    clipSkip: Int,
-    loraFiles: List<LoRAFile>,
-    onProgress: (String) -> Unit,
-    onStart: () -> Unit,
-    onSuccess: () -> Unit,
-    onError: (String) -> Unit
-) = withContext(Dispatchers.IO) {
-    try {
-        withContext(Dispatchers.Main) {
-            onStart()
-            onProgress(context.getString(R.string.preparing_model))
-        }
-
-        val modelId = modelName.replace(" ", "")
-
-        val modelsDir = File(context.filesDir, "models")
-        if (!modelsDir.exists()) {
-            modelsDir.mkdirs()
-        }
-
-        val modelDir = File(modelsDir, modelId)
-        if (modelDir.exists()) {
-            modelDir.deleteRecursively()
-        }
-        modelDir.mkdirs()
-
-        withContext(Dispatchers.Main) {
-            onProgress(context.getString(R.string.copying_model_file))
-        }
-
-        val inputStream = context.contentResolver.openInputStream(fileUri)
-            ?: throw Exception("Cannot open selected file")
-        val modelFile = File(modelDir, "model.safetensors")
-
-        inputStream.use { input ->
-            modelFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-
-        withContext(Dispatchers.Main) {
-            onProgress(context.getString(R.string.copying_lora_files))
-        }
-
-        loraFiles.forEachIndexed { index, loraFile ->
-            val loraInputStream = context.contentResolver.openInputStream(loraFile.uri)
-                ?: throw Exception("Cannot open LoRA file ${index + 1}")
-            val loraFileTarget = File(modelDir, "lora.${index + 1}.safetensors")
-            val loraWeightFile = File(modelDir, "lora.${index + 1}.weight")
-
-            loraInputStream.use { input ->
-                loraFileTarget.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-
-            loraWeightFile.writeText(loraFile.weight.toString())
-        }
-
-        withContext(Dispatchers.Main) {
-            onProgress(context.getString(R.string.copying_base_files))
-        }
-
-        fun copyAssetsRecursively(assetPath: String, targetDir: File) {
-            val assetManager = context.assets
-            val assets = assetManager.list(assetPath) ?: emptyArray()
-
-            if (assets.isEmpty()) {
-                try {
-                    val assetInputStream = assetManager.open(assetPath)
-                    val fileName = assetPath.substringAfterLast("/")
-                    val targetFile = File(targetDir, fileName)
-
-                    assetInputStream.use { input ->
-                        targetFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w("ModelConvert", "Could not copy asset: $assetPath", e)
-                }
-            } else {
-                for (asset in assets) {
-                    val subAssetPath = "$assetPath/$asset"
-                    val subAssets = assetManager.list(subAssetPath) ?: emptyArray()
-
-                    if (subAssets.isEmpty()) {
-                        try {
-                            val assetInputStream = assetManager.open(subAssetPath)
-                            val targetFile = File(targetDir, asset)
-
-                            assetInputStream.use { input ->
-                                targetFile.outputStream().use { output ->
-                                    input.copyTo(output)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.w(
-                                "ModelConvert",
-                                "Could not copy file: $subAssetPath",
-                                e
-                            )
-                        }
-                    } else {
-                        val subTargetDir = File(targetDir, asset)
-                        subTargetDir.mkdirs()
-                        copyAssetsRecursively(subAssetPath, subTargetDir)
-                    }
-                }
-            }
-        }
-
-        copyAssetsRecursively("cvtbase", modelDir)
-
-        withContext(Dispatchers.Main) {
-            onProgress(context.getString(R.string.converting_model))
-        }
-
-        val nativeDir = context.applicationInfo.nativeLibraryDir
-        val executableFile = File(nativeDir, "libstable_diffusion_core.so")
-
-        if (!executableFile.exists()) {
-            throw Exception("Executable not found: ${executableFile.absolutePath}")
-        }
-
-        var command = listOf(
-            executableFile.absolutePath,
-            "--convert",
-            modelDir.absolutePath
-        )
-        val clipSourceFile =
-            File(modelDir, if (clipSkip == 2) "clip_skip_2.mnn" else "clip_skip_1.mnn")
-        val clipTargetFile = File(modelDir, "clip_v2.mnn")
-        clipSourceFile.copyTo(clipTargetFile, overwrite = true)
-        if (clipSkip == 2) {
-            command += listOf("--clip_skip_2")
-        }
-        val env = mutableMapOf<String, String>()
-        val systemLibPaths = listOf(
-            nativeDir,
-            "/system/lib64",
-            "/vendor/lib64",
-            "/vendor/lib64/egl"
-        ).joinToString(":")
-
-        env["LD_LIBRARY_PATH"] = systemLibPaths
-        env["DSP_LIBRARY_PATH"] = nativeDir
-
-        val processBuilder = ProcessBuilder(command).apply {
-            directory(File(nativeDir))
-            redirectErrorStream(true)
-            environment().putAll(env)
-        }
-
-        val process = processBuilder.start()
-
-        process.inputStream.bufferedReader().use { reader ->
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                Log.i("ModelConvert", "Convert: $line")
-                withContext(Dispatchers.Main) {
-                    onProgress("Converting: $line")
-                }
-            }
-        }
-
-        val exitCode = process.waitFor()
-        Log.i("ModelConvert", "Conversion process exited with code: $exitCode")
-
-        val finishedFile = File(modelDir, "finished")
-        if (finishedFile.exists()) {
-            modelFile.delete()
-            val clipSkip1File = File(modelDir, "clip_skip_1.mnn")
-            if (clipSkip1File.exists()) {
-                clipSkip1File.delete()
-            }
-            val clipSkip2File = File(modelDir, "clip_skip_2.mnn")
-            if (clipSkip2File.exists()) {
-                clipSkip2File.delete()
-            }
-
-            loraFiles.forEachIndexed { index, _ ->
-                val loraFile = File(modelDir, "lora.${index + 1}.safetensors")
-                val loraWeightFile = File(modelDir, "lora.${index + 1}.weight")
-                if (loraFile.exists()) {
-                    loraFile.delete()
-                }
-                if (loraWeightFile.exists()) {
-                    loraWeightFile.delete()
-                }
-            }
-
-            withContext(Dispatchers.Main) {
-                onSuccess()
-            }
-        } else {
-            modelDir.deleteRecursively()
-            withContext(Dispatchers.Main) {
-                onError("Model conversion failed: Please use SD1.5 safetensors model")
-            }
-        }
-
-    } catch (e: Exception) {
-        Log.e("ModelConvert", "Conversion failed", e)
-
-        val modelId = modelName.replace(" ", "")
-        val modelDir = File(File(context.filesDir, "models"), modelId)
-        if (modelDir.exists()) {
-            modelDir.deleteRecursively()
-        }
-
-        withContext(Dispatchers.Main) {
-            onError("Conversion failed: ${e.message}")
-        }
-    }
-}
 
 private fun getFileNameFromUri(context: Context, uri: Uri): String? {
     return try {
