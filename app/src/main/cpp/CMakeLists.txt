@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # QNN SDK PATH
-set(QNN_SDK_ROOT /data/qairt/2.39.0.250926)
+set(QNN_SDK_ROOT /Users/wangyan/Work/local-dream/library/2.39.0.250926)
 
 file(COPY ${QNN_SDK_ROOT}/examples/QNN/SampleApp/SampleApp/
     DESTINATION ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/SampleApp)
@@ -61,9 +61,12 @@ file(COPY ${QNN_SDK_ROOT}/lib/hexagon-v81/unsigned/libQnnHtpV81.so
 file(COPY ${QNN_SDK_ROOT}/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so
     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/qnnlibs)
 
-if(WIN32)
+if(CMAKE_HOST_WIN32)
     set(PLATFORM_NAME "windows")
     set(HOST_TAG "windows-x86_64")
+elseif(CMAKE_HOST_APPLE)
+    set(PLATFORM_NAME "darwin")
+    set(HOST_TAG "darwin-x86_64")
 else()
     set(PLATFORM_NAME "linux")
     set(HOST_TAG "linux-x86_64")

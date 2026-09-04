@@ -30,7 +30,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.xororz.localdream"
+        applicationId = "io.github.wy.localdream"
         minSdk = 28
 //        minSdk = 31
         targetSdk = 36
@@ -49,10 +49,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(project.findProperty("RELEASE_STORE_FILE") as String? ?: "keystore.jks")
-            storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String?
-            keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?
-            keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?
+            storeFile = file("keystore.jks")
+            storePassword = "localdream"
+            keyAlias = "localdream"
+            keyPassword = "localdream"
         }
     }
 
