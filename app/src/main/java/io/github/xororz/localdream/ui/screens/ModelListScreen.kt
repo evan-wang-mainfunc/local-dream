@@ -195,7 +195,7 @@ private fun RenameModelDialog(
     // models are created. Validate against that derived id.
     val newId = name.replace(" ", "")
     val isBlank = newId.isEmpty()
-    val isReserved = ModelRepository.isReservedModelId(newId)
+    val isReserved = ModelRepository.isReservedModelId(newId, ModelStorage.ignoresCase(LocalContext.current))
     val isTaken = newId in existingIds
     val errorText = when {
         isReserved -> stringResource(R.string.custom_model_id_reserved)
@@ -271,7 +271,6 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
     var downloadError by remember { mutableStateOf<String?>(null) }
     var showDownloadConfirm by remember { mutableStateOf<Model?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showUpgradeConfirm by remember { mutableStateOf<Model?>(null) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedModels by remember { mutableStateOf(setOf<Model>()) }
@@ -390,11 +389,20 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
 
     val listedModels = if (remoteActive) remoteRepository.models else modelRepository.models
     val cpuModels = remember(listedModels, pinnedIds) {
-        PinnedModels.sort(listedModels.filter { it.runOnCpu }, pinnedIds)
+        PinnedModels.sort(listedModels.filter { it.runOnCpu && !it.isDit }, pinnedIds)
     }
     val npuModels = remember(listedModels, pinnedIds) {
-        PinnedModels.sort(listedModels.filter { !it.runOnCpu }, pinnedIds)
+        PinnedModels.sort(listedModels.filter { !it.runOnCpu && !it.isDit }, pinnedIds)
     }
+    val ditModels = remember(listedModels, pinnedIds) {
+        PinnedModels.sort(listedModels.filter { it.isDit }, pinnedIds)
+    }
+
+    val tabTitles = listOf(
+        stringResource(R.string.cpu_models),
+        stringResource(R.string.npu_models),
+        stringResource(R.string.dit_models),
+    )
 
     val lastViewedPage = remember {
         val preferences = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -402,19 +410,14 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
     }
 
     val pagerState = rememberPagerState(
-        initialPage = lastViewedPage,
-        pageCount = { 2 },
+        initialPage = lastViewedPage.coerceIn(tabTitles.indices),
+        pageCount = { tabTitles.size },
     )
 
     LaunchedEffect(pagerState.currentPage) {
         val preferences = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
         preferences.edit { putInt("last_viewed_page", pagerState.currentPage) }
     }
-
-    val tabTitles = listOf(
-        stringResource(R.string.cpu_models),
-        stringResource(R.string.npu_models),
-    )
 
     if (isSelectionMode) {
         BackHandler {
@@ -831,33 +834,6 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
         }
     }
 
-    showUpgradeConfirm?.let { model ->
-        AlertDialog(
-            onDismissRequest = { showUpgradeConfirm = null },
-            title = { Text(stringResource(R.string.upgrade_model)) },
-            text = {
-                Text(stringResource(R.string.upgrade_model_hint, model.name))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showUpgradeConfirm = null
-                        downloadingModel = model
-                        currentProgress = null
-                        model.startDownload(context)
-                    },
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUpgradeConfirm = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-
     Scaffold(
         topBar = {
             LargeTopAppBar(
@@ -1064,7 +1040,11 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
                 state = pagerState,
                 modifier = Modifier.weight(1f),
             ) { page ->
-                val models = if (page == 0) cpuModels else npuModels
+                val models = when (page) {
+                    0 -> cpuModels
+                    1 -> npuModels
+                    else -> ditModels
+                }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1082,7 +1062,9 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
 
                     if (page == 1 && !remoteActive) {
                         item {
-                            AddCustomNpuModelButton(
+                            AddModelOutlinedCard(
+                                label = stringResource(R.string.add_custom_npu_model),
+                                accent = true,
                                 onClick = { showCustomNpuModelDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -1154,9 +1136,6 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
                                     selectedModels = setOf(model)
                                 }
                             },
-                            onUpdateClick = {
-                                showUpgradeConfirm = model
-                            },
                         )
                     }
 
@@ -1182,10 +1161,10 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        text = if (page == 0) {
-                                            stringResource(R.string.no_cpu_models)
-                                        } else {
-                                            stringResource(R.string.no_npu_models)
+                                        text = when (page) {
+                                            0 -> stringResource(R.string.no_cpu_models)
+                                            1 -> stringResource(R.string.no_npu_models)
+                                            else -> stringResource(R.string.no_dit_models)
                                         },
                                         style = MaterialTheme.typography.bodyLarge,
                                         textAlign = TextAlign.Center,
@@ -1205,7 +1184,7 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
                 horizontalArrangement = Arrangement.Center,
             ) {
                 TabPageIndicator(
-                    pageCount = 2,
+                    pageCount = pagerState.pageCount,
                     currentPage = pagerState.currentPage,
                 )
             }
@@ -1403,6 +1382,10 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
                                 }
                             }
                         }
+                    }
+                    // Where models are kept (GitHub build only, see ModelStorage)
+                    if (ModelStorage.isChoiceShown(context)) {
+                        item { ModelStorageSection() }
                     }
                     // Appearance (theme) section
                     item { AppearanceSection() }
@@ -1883,6 +1866,13 @@ fun ModelListScreen(navController: NavController, modifier: Modifier = Modifier)
         }
     }
 
+    ModelStorageMoveOverlay(onModelsChanged = {
+        scope.launch {
+            modelRepository.refreshAllModels()
+            upscalerRepository.refreshBaseUrl()
+        }
+    })
+
     BlockingProgressOverlay(visible = isConverting) {
         val byteProgress = extractByteProgress
         if (byteProgress != null) {
@@ -2085,7 +2075,6 @@ fun ModelCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onUpdateClick: () -> Unit = {},
     isPinned: Boolean = false,
 ) {
     val isDisabledInSelection = !model.isDownloaded && isSelectionMode
@@ -2248,32 +2237,10 @@ fun ModelCard(
                                         tint = statusColor,
                                         modifier = Modifier.size(16.dp),
                                     )
-                                    if (!model.needsUpgrade or isSelectionMode) {
-                                        Text(
-                                            text = stringResource(R.string.downloaded),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = statusColor,
-                                        )
-                                    }
-                                }
-
-                                if (model.needsUpgrade && !isSelectionMode) {
-                                    AssistChip(
-                                        onClick = onUpdateClick,
-                                        label = { Text(stringResource(R.string.update)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Update,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(AssistChipDefaults.IconSize),
-                                            )
-                                        },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                            labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            leadingIconContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        ),
-                                        border = null,
+                                    Text(
+                                        text = stringResource(R.string.downloaded),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = statusColor,
                                     )
                                 }
                             }
@@ -2694,17 +2661,6 @@ fun AddCustomModelButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddCustomNpuModelButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    AddModelOutlinedCard(
-        label = stringResource(R.string.add_custom_npu_model),
-        onClick = onClick,
-        modifier = modifier,
-        accent = true,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun AddModelOutlinedCard(label: String, onClick: () -> Unit, accent: Boolean, modifier: Modifier = Modifier) {
     val accentColor = if (accent) {
         MaterialTheme.colorScheme.primary
@@ -2746,7 +2702,7 @@ fun CustomNpuModelDialog(context: Context, onDismiss: () -> Unit, onModelAdded: 
     var modelName by remember { mutableStateOf("") }
     var selectedZipUri by remember { mutableStateOf<Uri?>(null) }
     val isIdReserved = modelName.isNotBlank() &&
-        ModelRepository.isReservedModelId(modelName.replace(" ", ""))
+        ModelRepository.isReservedModelId(modelName.replace(" ", ""), ModelStorage.ignoresCase(context))
 
     val zipPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -2873,7 +2829,7 @@ fun CustomModelDialog(
     var clipSkip by remember { mutableIntStateOf(1) }
     var selectedLoraFiles by remember { mutableStateOf<List<LoRAFile>>(emptyList()) }
     val isIdReserved = modelName.isNotBlank() &&
-        ModelRepository.isReservedModelId(modelName.replace(" ", ""))
+        ModelRepository.isReservedModelId(modelName.replace(" ", ""), ModelStorage.ignoresCase(context))
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -3152,7 +3108,7 @@ suspend fun extractNpuModel(
 
         val modelId = modelName.replace(" ", "")
 
-        val modelsDir = File(context.filesDir, "models")
+        val modelsDir = Model.getModelsDir(context)
         if (!modelsDir.exists()) {
             modelsDir.mkdirs()
         }
@@ -3245,7 +3201,7 @@ suspend fun extractNpuModel(
         Log.e("NpuModelExtract", "Extraction failed", e)
 
         val modelId = modelName.replace(" ", "")
-        val modelDir = File(File(context.filesDir, "models"), modelId)
+        val modelDir = File(Model.getModelsDir(context), modelId)
         if (modelDir.exists()) {
             modelDir.deleteRecursively()
         }
@@ -3270,7 +3226,7 @@ fun EmbeddingManagerDialog(
     val scope = rememberCoroutineScope()
 
     fun loadEmbeddings() {
-        val embeddingsDir = File(context.filesDir, "embeddings")
+        val embeddingsDir = ModelStorage.embeddingsDir(context)
         if (!embeddingsDir.exists()) {
             embeddingsDir.mkdirs()
         }
@@ -3480,7 +3436,7 @@ fun EmbeddingManagerDialog(
 
 suspend fun importEmbedding(context: Context, fileUri: Uri, onSuccess: () -> Unit, onError: (String) -> Unit) = withContext(Dispatchers.IO) {
     try {
-        val embeddingsDir = File(context.filesDir, "embeddings")
+        val embeddingsDir = ModelStorage.embeddingsDir(context)
         if (!embeddingsDir.exists()) {
             embeddingsDir.mkdirs()
         }
@@ -3537,7 +3493,7 @@ suspend fun convertCustomModel(
 
         val modelId = modelName.replace(" ", "")
 
-        val modelsDir = File(context.filesDir, "models")
+        val modelsDir = Model.getModelsDir(context)
         if (!modelsDir.exists()) {
             modelsDir.mkdirs()
         }
@@ -3727,7 +3683,7 @@ suspend fun convertCustomModel(
         Log.e("ModelConvert", "Conversion failed", e)
 
         val modelId = modelName.replace(" ", "")
-        val modelDir = File(File(context.filesDir, "models"), modelId)
+        val modelDir = File(Model.getModelsDir(context), modelId)
         if (modelDir.exists()) {
             modelDir.deleteRecursively()
         }
